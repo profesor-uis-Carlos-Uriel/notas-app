@@ -48,11 +48,39 @@ def config():
     return dict(zip(c.clave, c.valor))
 
 
+@st.cache_data(ttl=20)
+def leer_notas_ancho():
+    return libro().worksheet("Notas").get_all_values()
+
+
 def notas():
-    n = leer("Notas").copy()
-    n["categoria"] = n.categoria.str.strip().str.lower()
+    """La hoja Notas es tipo planilla: filas 1-3 = corte / categoria / actividad
+    (desde la columna D), y desde la fila 4 un estudiante por fila (codigo en A).
+    Aqui se convierte a formato largo: codigo, corte, categoria, actividad, nota.
+    Una actividad solo se muestra a un grupo cuando al menos un estudiante de ese
+    grupo ya tiene nota en ella (asi no aparecen 'pendientes' de actividades futuras)."""
+    v = leer_notas_ancho()
+
+    def g(fila, j):
+        return fila[j].strip() if j < len(fila) else ""
+
+    filas = []
+    if len(v) >= 4:
+        for fila in v[3:]:
+            cod = g(fila, 0)
+            if not cod:
+                continue
+            for j in range(3, len(v[2])):
+                act = g(v[2], j)
+                if act:
+                    filas.append((cod, g(v[0], j), g(v[1], j).lower(), act, g(fila, j), j))
+    n = pd.DataFrame(filas, columns=["codigo", "corte", "categoria", "actividad", "nota", "col"])
     n["nota"] = pd.to_numeric(n.nota.str.replace(",", "."), errors="coerce")
-    return n
+    est = leer("Estudiantes")[["codigo", "grupo"]].drop_duplicates("codigo")
+    n = n.merge(est, on="codigo", how="inner")
+    visibles = n.dropna(subset=["nota"])[["grupo", "col"]].drop_duplicates()
+    n = n.merge(visibles, on=["grupo", "col"], how="inner")
+    return n.drop(columns=["grupo", "col"]).reset_index(drop=True)
 
 
 def nota_corte(g):
